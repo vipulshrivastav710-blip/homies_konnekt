@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useNotificationStore } from '../stores/notifications'
@@ -28,6 +28,20 @@ const notifStore = useNotificationStore()
 const showUserMenu = ref(false)
 const showNotifMenu = ref(false)
 const showMobileMenu = ref(false)
+const notificationError = ref<string | null>(null)
+
+onMounted(async () => {
+  try {
+    await notifStore.fetchNotifications()
+    notifStore.subscribe()
+  } catch (error) {
+    notificationError.value = error instanceof Error ? error.message : 'Unable to load notifications.'
+  }
+})
+
+onUnmounted(() => {
+  notifStore.unsubscribe()
+})
 
 function handleLogout() {
   auth.logout()
@@ -37,6 +51,24 @@ function handleLogout() {
 function selectPersona(p: any) {
   auth.switchProfile(p)
   showUserMenu.value = false
+}
+
+async function markAllNotificationsAsRead() {
+  try {
+    await notifStore.markAllAsRead()
+    notificationError.value = null
+  } catch (error) {
+    notificationError.value = error instanceof Error ? error.message : 'Unable to update notifications.'
+  }
+}
+
+async function markNotificationAsRead(id: string) {
+  try {
+    await notifStore.markAsRead(id)
+    notificationError.value = null
+  } catch (error) {
+    notificationError.value = error instanceof Error ? error.message : 'Unable to update this notification.'
+  }
 }
 </script>
 
@@ -142,7 +174,7 @@ function selectPersona(p: any) {
                 Notifications
               </h4>
               <button 
-                @click="notifStore.markAllAsRead"
+                @click="markAllNotificationsAsRead"
                 class="text-xs text-mint-400 hover:text-mint-300 font-medium"
               >
                 Mark all read
@@ -150,10 +182,13 @@ function selectPersona(p: any) {
             </div>
 
             <div class="mt-3 space-y-2.5 max-h-72 overflow-y-auto pr-1">
+              <p v-if="notificationError || notifStore.errorMessage" class="px-2 text-[11px] text-rose-300">
+                {{ notificationError || notifStore.errorMessage }}
+              </p>
               <div 
                 v-for="notif in notifStore.notifications" 
                 :key="notif.id"
-                @click="notifStore.markAsRead(notif.id)"
+                @click="markNotificationAsRead(notif.id)"
                 class="p-2.5 rounded-xl text-xs transition-colors cursor-pointer flex items-start gap-3"
                 :class="notif.is_read ? 'bg-chocolate-900/30 text-cream-300' : 'bg-chocolate-900/80 text-cream-100 border border-mint-500/20'"
               >

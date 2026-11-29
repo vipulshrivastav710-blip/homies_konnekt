@@ -2,49 +2,106 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { SEED_POSTS, SEED_STORIES } from '../lib/mockData'
-import { Post, Story } from '../types'
+import type { Comment, Post, Story } from '../types'
 import { useAuthStore } from './auth'
 
 export const useFeedStore = defineStore('feed', () => {
-  const posts = ref<Post[]>(JSON.parse(JSON.stringify(SEED_POSTS)))
-  const stories = ref<Story[]>(JSON.parse(JSON.stringify(SEED_STORIES)))
-  const savedPostIds = ref<string[]>(['post-1'])
+  const usePreviewData = import.meta.env.DEV && !isSupabaseConfigured
+  const posts = ref<Post[]>(usePreviewData ? JSON.parse(JSON.stringify(SEED_POSTS)) : [])
+  const stories = ref<Story[]>(usePreviewData ? JSON.parse(JSON.stringify(SEED_STORIES)) : [])
+  const savedPostIds = ref<string[]>(usePreviewData ? ['post-1'] : [])
   const activeStoryIndex = ref<number | null>(null)
   const isSubmitting = ref(false)
   const feedFilter = ref<'circle' | 'trending' | 'saved'>('circle')
 
   async function fetchFeed() {
     if (!isSupabaseConfigured) return
+    const auth = useAuthStore()
+    if (!auth.profile) {
+      posts.value = []
+      stories.value = []
+      savedPostIds.value = []
+      return
+    }
 
-    try {
-      const { data: dbPosts, error } = await supabase
+    const [postResult, storyResult, likeResult, savedResult] = await Promise.all([
+      supabase
         .from('posts')
         .select(`
           *,
           author:profiles(*)
         `)
         .order('is_pinned', { ascending: false })
-        .order('created_at', { ascending: false })
-
-      if (!error && dbPosts && dbPosts.length > 0) {
-        posts.value = dbPosts
-      }
-
-      // Fetch active stories (within 24 hrs)
-      const { data: dbStories, error: storyErr } = await supabase
+        .order('created_at', { ascending: false }),
+      supabase
         .from('stories')
         .select(`
           *,
           author:profiles(*)
         `)
         .gt('expires_at', new Date().toISOString())
-        .order('created_at', { ascending: false })
+        .order('created_at', { ascending: false }),
+      supabase.from('post_likes').select('post_id').eq('user_id', auth.profile.id),
+      supabase.from('saved_posts').select('post_id').eq('user_id', auth.profile.id)
+    ])
+    const failedResult = [postResult, storyResult, likeResult, savedResult].find(result => result.error)
+    if (failedResult?.error) throw failedResult.error
 
-      if (!storyErr && dbStories && dbStories.length > 0) {
-        stories.value = dbStories
-      }
-    } catch (err) {
-      console.warn('Feed fetch error:', err)
+    const likedPostIds = new Set((likeResult.data || []).map(row => row.post_id))
+    const savedIds = (savedResult.data || []).map(row => row.post_id)
+    const savedSet = new Set(savedIds)
+    posts.value = (postResult.data || []).map(post => ({
+      ...post,
+      has_liked: likedPostIds.has(post.id),
+      is_saved: savedSet.has(post.id)
+    })) as Post[]
+    stories.value = (storyResult.data || []) as Story[]
+    savedPostIds.value = savedIds
+  }
+
+  function requireProfile() {
+    const auth = useAuthStore()
+    if (!auth.profile) throw new Error('You must be signed in to continue.')
+    return auth.profile
+  }
+
+  function restorePost(postId: string, previous: Post) {
+    const index = posts.value.findIndex(post => post.id === postId)
+    if (index !== -1) posts.value[index] = previous
+  }
+
+  function snapshotPost(post: Post): Post {
+    return { ...post }
+  }
+
+  async function fetchComments(postId: string): Promise<Comment[]> {
+    if (!isSupabaseConfigured) return []
+    const { data, error } = await supabase
+      .from('comments')
+      .select('*, author:profiles(*)')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true })
+    if (error) throw error
+    return (data || []) as Comment[]
+  }
+
+  async function toggleLike(postId: string) {
+    const target = posts.value.find(post => post.id === postId)
+    if (!target) return
+    const profile = isSupabaseConfigured ? requireProfile() : undefined
+    const previous = snapshotPost(target)
+    target.has_liked = !target.has_liked
+    target.likes_count = Math.max(0, target.likes_count + (target.has_liked ? 1 : -1))
+
+    if (!isSupabaseConfigured || !profile) return
+    try {
+      const result = target.has_liked
+        ? await supabase.from('post_likes').insert({ post_id: postId, user_id: profile.id })
+        : await supabase.from('post_likes').delete().match({ post_id: postId, user_id: profile.id })
+      if (result.error) throw result.error
+    } catch (error) {
+      restorePost(postId, previous)
+      throw error
     }
   }
 
@@ -115,46 +172,12 @@ export const useFeedStore = defineStore('feed', () => {
     }
   }
 
-  async function toggleLike(postId: string) {
-    const auth = useAuthStore()
-    const target = posts.value.find(p => p.id === postId)
-    if (!target) return
-
-    // Save previous state for rollback
-    const previousHasLiked = target.has_liked
-    const previousCount = target.likes_count
-
-    // Optimistic mutation
-    target.has_liked = !target.has_liked
-    target.likes_count += target.has_liked ? 1 : -1
-
-    if (isSupabaseConfigured && auth.profile) {
-      try {
-        if (target.has_liked) {
-          const { error } = await supabase
-            .from('post_likes')
-            .insert({ post_id: postId, user_id: auth.profile.id })
-          if (error) throw error
-        } else {
-          const { error } = await supabase
-            .from('post_likes')
-            .delete()
-            .match({ post_id: postId, user_id: auth.profile.id })
-          if (error) throw error
-        }
-      } catch (err) {
-        // Rollback
-        target.has_liked = previousHasLiked
-        target.likes_count = previousCount
-        console.error('Like toggle failed, rolled back:', err)
-      }
-    }
-  }
-
   async function toggleBookmark(postId: string) {
     const target = posts.value.find(p => p.id === postId)
     if (!target) return
-
+    const profile = isSupabaseConfigured ? requireProfile() : undefined
+    const previous = snapshotPost(target)
+    const previousIds = [...savedPostIds.value]
     target.is_saved = !target.is_saved
     if (target.is_saved) {
       if (!savedPostIds.value.includes(postId)) savedPostIds.value.push(postId)
@@ -162,46 +185,59 @@ export const useFeedStore = defineStore('feed', () => {
       savedPostIds.value = savedPostIds.value.filter(id => id !== postId)
     }
 
-    const auth = useAuthStore()
-    if (isSupabaseConfigured && auth.profile) {
+    if (isSupabaseConfigured && profile) {
       try {
         if (target.is_saved) {
-          await supabase.from('saved_posts').insert({ post_id: postId, user_id: auth.profile.id })
+          const { error } = await supabase.from('saved_posts').insert({ post_id: postId, user_id: profile.id })
+          if (error) throw error
         } else {
-          await supabase.from('saved_posts').delete().match({ post_id: postId, user_id: auth.profile.id })
+          const { error } = await supabase.from('saved_posts').delete().match({ post_id: postId, user_id: profile.id })
+          if (error) throw error
         }
-      } catch (e) {
-        console.warn('Bookmark sync error:', e)
+      } catch (error) {
+        restorePost(postId, previous)
+        savedPostIds.value = previousIds
+        throw error
       }
     }
   }
 
-  async function addComment(postId: string, content: string, parentId?: string) {
-    const auth = useAuthStore()
-    if (!auth.profile) return
-
+  async function addComment(postId: string, content: string, parentId?: string): Promise<Comment> {
+    const profile = requireProfile()
     const target = posts.value.find(p => p.id === postId)
-    if (target) {
-      target.comments_count += 1
+    if (target) target.comments_count += 1
+
+    const comment: Comment = {
+      id: `comment-${Date.now()}`,
+      post_id: postId,
+      author_id: profile.id,
+      author: profile,
+      parent_id: parentId,
+      content,
+      likes_count: 0,
+      created_at: new Date().toISOString()
     }
 
     if (isSupabaseConfigured) {
       try {
-        const { error } = await supabase.from('comments').insert({
+        const { data, error } = await supabase.from('comments').insert({
           post_id: postId,
-          author_id: auth.profile.id,
+          author_id: profile.id,
           content,
           parent_id: parentId || null
-        })
+        }).select('*, author:profiles(*)').single()
         if (error) throw error
+        if (data) return data as Comment
       } catch (err) {
         if (target) target.comments_count = Math.max(0, target.comments_count - 1)
-        console.error('Comment insertion failed, rolled back:', err)
+        throw err
       }
     }
+    return comment
   }
 
   async function deletePost(postId: string) {
+    if (isSupabaseConfigured) requireProfile()
     const previousPosts = [...posts.value]
     posts.value = posts.value.filter(p => p.id !== postId)
 
@@ -211,19 +247,18 @@ export const useFeedStore = defineStore('feed', () => {
         if (error) throw error
       } catch (err) {
         posts.value = previousPosts
-        console.error('Delete post failed, rolled back:', err)
+        throw err
       }
     }
   }
 
   async function createStory(mediaUrl: string, caption?: string) {
-    const auth = useAuthStore()
-    if (!auth.profile) return
+    const profile = requireProfile()
 
     const newStory: Story = {
       id: 'story-' + Date.now(),
-      author_id: auth.profile.id,
-      author: auth.profile,
+      author_id: profile.id,
+      author: profile,
       media_url: mediaUrl,
       media_type: 'image',
       caption,
@@ -237,18 +272,18 @@ export const useFeedStore = defineStore('feed', () => {
     if (isSupabaseConfigured) {
       try {
         const { data, error } = await supabase.from('stories').insert({
-          author_id: auth.profile.id,
+          author_id: profile.id,
           media_url: mediaUrl,
           caption
-        }).select().single()
+        }).select('*, author:profiles(*)').single()
 
         if (error) throw error
         if (data) {
-          newStory.id = data.id
+          Object.assign(newStory, data)
         }
       } catch (err) {
-        stories.value = stories.value.filter(s => s.id !== newStory.id)
-        console.error('Story creation failed, rolled back:', err)
+        stories.value = stories.value.filter(story => story.id !== newStory.id)
+        throw err
       }
     }
   }
@@ -261,6 +296,7 @@ export const useFeedStore = defineStore('feed', () => {
     isSubmitting,
     feedFilter,
     fetchFeed,
+    fetchComments,
     createPost,
     toggleLike,
     toggleBookmark,

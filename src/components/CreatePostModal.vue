@@ -16,19 +16,23 @@ const mediaUrl = ref('')
 const locationTag = ref('')
 const visibility = ref<'circle' | 'public' | 'private'>('circle')
 const showImageInput = ref(false)
+const errorMessage = ref<string | null>(null)
 
 async function submitPost() {
   if (!content.value.trim() && !mediaUrl.value.trim()) return
 
-  await feedStore.createPost({
-    content: content.value.trim(),
-    mediaUrls: mediaUrl.value.trim() ? [mediaUrl.value.trim()] : [],
-    mediaType: mediaUrl.value.trim() ? 'image' : 'text',
-    visibility: visibility.value,
-    locationTag: locationTag.value.trim() || undefined
-  })
-
-  emit('close')
+  try {
+    await feedStore.createPost({
+      content: content.value.trim(),
+      mediaUrls: mediaUrl.value.trim() ? [mediaUrl.value.trim()] : [],
+      mediaType: mediaUrl.value.trim() ? 'image' : 'text',
+      visibility: visibility.value,
+      locationTag: locationTag.value.trim() || undefined
+    })
+    emit('close')
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : 'Unable to publish the post.'
+  }
 }
 </script>
 
@@ -49,6 +53,8 @@ async function submitPost() {
           <X class="w-5 h-5" />
         </button>
       </div>
+
+      <p v-if="errorMessage" class="mt-3 text-xs text-rose-300">{{ errorMessage }}</p>
 
       <!-- User Info & Audience Selector -->
       <div class="flex items-center gap-3 my-4">

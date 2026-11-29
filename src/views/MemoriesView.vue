@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useMemoriesStore } from '../stores/memories'
 import { useAuthStore } from '../stores/auth'
 import { 
@@ -17,6 +17,7 @@ const auth = useAuthStore()
 
 const showCreateAlbumModal = ref(false)
 const showUploadMemoryModal = ref(false)
+const loadError = ref<string | null>(null)
 const albumTitle = ref('')
 const albumDesc = ref('')
 const albumCover = ref('')
@@ -32,26 +33,46 @@ const filteredMemories = computed(() => {
   return memoriesStore.memories.filter(m => m.album_id === activeFilterAlbum.value)
 })
 
-function handleCreateAlbum() {
+onMounted(async () => {
+  try {
+    await memoriesStore.fetchMemories()
+    selectedAlbumId.value = memoriesStore.albums[0]?.id || ''
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to load memories.'
+  }
+})
+
+async function handleCreateAlbum() {
   if (!albumTitle.value.trim()) return
-  memoriesStore.createAlbum(albumTitle.value.trim(), albumDesc.value.trim(), albumCover.value.trim() || undefined)
-  albumTitle.value = ''
-  albumDesc.value = ''
-  albumCover.value = ''
-  showCreateAlbumModal.value = false
+  try {
+    await memoriesStore.createAlbum(albumTitle.value.trim(), albumDesc.value.trim(), albumCover.value.trim() || undefined)
+    albumTitle.value = ''
+    albumDesc.value = ''
+    albumCover.value = ''
+    showCreateAlbumModal.value = false
+    loadError.value = null
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to create the album.'
+  }
 }
 
-function handleUploadMemory() {
+async function handleUploadMemory() {
   if (!memoryUrl.value.trim()) return
-  memoriesStore.addMemory(memoryUrl.value.trim(), memoryCaption.value.trim(), selectedAlbumId.value)
-  memoryUrl.value = ''
-  memoryCaption.value = ''
-  showUploadMemoryModal.value = false
+  try {
+    await memoriesStore.addMemory(memoryUrl.value.trim(), memoryCaption.value.trim(), selectedAlbumId.value || undefined)
+    memoryUrl.value = ''
+    memoryCaption.value = ''
+    showUploadMemoryModal.value = false
+    loadError.value = null
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to add the memory.'
+  }
 }
 </script>
 
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <p v-if="loadError" class="mb-4 text-xs text-rose-300">{{ loadError }}</p>
     
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">

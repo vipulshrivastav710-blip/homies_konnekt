@@ -2,7 +2,7 @@
 import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
-import { SEED_PROFILES } from '../lib/mockData'
+import { uploadMedia } from '../lib/storage'
 import { 
   Send, 
   Image, 
@@ -17,6 +17,19 @@ import {
 
 const chatStore = useChatStore()
 const auth = useAuthStore()
+const loadError = ref<string | null>(null)
+const imageInput = ref<HTMLInputElement | null>(null)
+
+onMounted(async () => {
+  try {
+    await Promise.all([chatStore.fetchConversations(), chatStore.fetchAvailableMembers()])
+    if (chatStore.activeConversationId) {
+      await chatStore.selectConversation(chatStore.activeConversationId)
+    }
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to load conversations.'
+  }
+})
 
 onUnmounted(() => {
   chatStore.unsubscribe()
@@ -46,30 +59,58 @@ async function handleSendMessage() {
   if (!messageText.value.trim()) return
 
   const text = messageText.value.trim()
-  messageText.value = ''
-  await chatStore.sendMessage(text)
+  try {
+    await chatStore.sendMessage(text)
+    messageText.value = ''
+    await nextTick()
+    if (messagesContainer.value) {
+      messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
+    }
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to send the message.'
+  }
+}
 
-  await nextTick()
-  if (messagesContainer.value) {
-    messagesContainer.value.scrollTop = messagesContainer.value.scrollHeight
+async function handleSelectConversation(conversationId: string) {
+  try {
+    await chatStore.selectConversation(conversationId)
+    loadError.value = null
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to open the conversation.'
   }
 }
 
 function handleSendImage() {
-  const url = prompt('Enter image URL to share in chat:', 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?auto=format&fit=crop&w=800&q=80')
-  if (url) {
-    chatStore.sendMessage('Shared a photo', url, 'image')
+  imageInput.value?.click()
+}
+
+async function handleImageSelected(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file || !auth.profile || !chatStore.activeConversationId) return
+
+  try {
+    const upload = await uploadMedia('chat-media', auth.profile.id, file, chatStore.activeConversationId)
+    if (upload.error || !upload.path) throw new Error(upload.error || 'Unable to upload private chat media.')
+    await chatStore.sendMessage('Shared a photo', upload.url, 'image', upload.path)
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to upload the image.'
   }
 }
 
-function handleCreateGroup() {
-  if (!newGroupName.value.trim()) return
+async function handleCreateGroup() {
+  if (!newGroupName.value.trim() || selectedMembers.value.length === 0) return
 
-  const membersToInclude = SEED_PROFILES.filter(p => selectedMembers.value.includes(p.id))
-  chatStore.createGroup(newGroupName.value.trim(), membersToInclude)
-  newGroupName.value = ''
-  selectedMembers.value = []
-  showNewGroupModal.value = false
+  const membersToInclude = chatStore.availableMembers.filter(profile => selectedMembers.value.includes(profile.id))
+  try {
+    await chatStore.createGroup(newGroupName.value.trim(), membersToInclude)
+    newGroupName.value = ''
+    selectedMembers.value = []
+    showNewGroupModal.value = false
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to create the group.'
+  }
 }
 
 function toggleMemberSelection(id: string) {
@@ -120,7 +161,7 @@ function toggleMemberSelection(id: string) {
           <div 
             v-for="conv in filteredConversations" 
             :key="conv.id"
-            @click="chatStore.selectConversation(conv.id)"
+            @click="handleSelectConversation(conv.id)"
             class="p-3.5 flex items-center gap-3 cursor-pointer hover:bg-chocolate-900/50 transition-colors"
             :class="chatStore.activeConversationId === conv.id ? 'bg-chocolate-900/80 border-l-4 border-mint-400' : ''"
           >
@@ -164,6 +205,9 @@ function toggleMemberSelection(id: string) {
 
       <!-- Right Panel: Active Chat Stream (8 cols) -->
       <div class="md:col-span-8 flex flex-col bg-chocolate-950/20">
+        <p v-if="loadError || chatStore.errorMessage" class="px-4 py-2 text-xs text-rose-300">
+          {{ loadError || chatStore.errorMessage }}
+        </p>
         
         <!-- Active Chat Header -->
         <div class="p-4 border-b border-chocolate-800/80 flex items-center justify-between glass-panel">
@@ -196,7 +240,7 @@ function toggleMemberSelection(id: string) {
           <!-- Security Notice -->
           <div class="text-center my-2">
             <span class="inline-block px-3 py-1 rounded-full bg-chocolate-900/60 border border-chocolate-800 text-[10px] text-cream-300/80 font-medium">
-              🔒 End-to-end encrypted within your Homies private circle
+              🔒 Private to conversation members. This chat is not end-to-end encrypted.
             </span>
           </div>
 
@@ -248,8 +292,16 @@ function toggleMemberSelection(id: string) {
         <!-- Input Bar -->
         <div class="p-3 border-t border-chocolate-800/80 glass-panel">
           <div class="flex items-center gap-2">
+            <input
+              ref="imageInput"
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/gif"
+              class="hidden"
+              @change="handleImageSelected"
+            />
             <button 
               @click="handleSendImage"
+              :disabled="!chatStore.currentConversation"
               class="p-2 rounded-xl text-cream-300 hover:text-mint-400 hover:bg-chocolate-800/60 transition-colors"
               title="Attach Photo"
             >
@@ -262,13 +314,14 @@ function toggleMemberSelection(id: string) {
                 @keyup.enter="handleSendMessage"
                 type="text" 
                 placeholder="Message your homies..."
+                :disabled="!chatStore.currentConversation"
                 class="w-full bg-chocolate-900 border border-chocolate-800 rounded-full px-4 py-2.5 text-xs text-cream-50 placeholder-cream-400/50 focus:outline-none focus:border-mint-400"
               />
             </div>
 
             <button 
               @click="handleSendMessage"
-              :disabled="!messageText.trim()"
+              :disabled="!messageText.trim() || !chatStore.currentConversation"
               class="w-10 h-10 rounded-full bg-mint-500 hover:bg-mint-400 text-chocolate-950 flex items-center justify-center transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-glow-mint shrink-0"
             >
               <Send class="w-4 h-4 ml-0.5" />
@@ -308,7 +361,7 @@ function toggleMemberSelection(id: string) {
             <label class="text-xs font-semibold text-cream-300 block mb-2">Select Members to Invite</label>
             <div class="space-y-2 max-h-48 overflow-y-auto">
               <div 
-                v-for="p in SEED_PROFILES" 
+                v-for="p in chatStore.availableMembers"
                 :key="p.id"
                 @click="toggleMemberSelection(p.id)"
                 class="flex items-center justify-between p-2 rounded-xl cursor-pointer hover:bg-chocolate-800/60"
@@ -337,7 +390,7 @@ function toggleMemberSelection(id: string) {
           </button>
           <button 
             @click="handleCreateGroup"
-            :disabled="!newGroupName.trim()"
+            :disabled="!newGroupName.trim() || selectedMembers.length === 0"
             class="px-5 py-2 rounded-xl bg-mint-500 text-chocolate-950 font-bold text-xs shadow-glow-mint disabled:opacity-50"
           >
             Create Group

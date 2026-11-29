@@ -3,12 +3,19 @@ import { createClient } from '@supabase/supabase-js'
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || ''
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || ''
 
-export const isSupabaseConfigured = Boolean(
-  supabaseUrl && 
-  supabaseAnonKey && 
-  !supabaseUrl.includes('placeholder') &&
-  supabaseUrl.startsWith('https://')
-)
+export function hasSupabaseConfiguration(url: string, anonKey: string): boolean {
+  if (!url.trim() || !anonKey.trim()) return false
+
+  try {
+    const parsedUrl = new URL(url)
+    const hasPlaceholder = /placeholder|your[-_ ]|example|\.{3}/i.test(`${url} ${anonKey}`)
+    return parsedUrl.protocol === 'https:' && Boolean(parsedUrl.hostname) && !hasPlaceholder
+  } catch {
+    return false
+  }
+}
+
+export const isSupabaseConfigured = hasSupabaseConfiguration(supabaseUrl, supabaseAnonKey)
 
 if (!isSupabaseConfigured) {
   console.info(

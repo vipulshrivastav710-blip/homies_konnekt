@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useFeedStore } from '../stores/feed'
 import { useAuthStore } from '../stores/auth'
 import { useEventsStore } from '../stores/events'
@@ -24,6 +24,7 @@ const auth = useAuthStore()
 const eventsStore = useEventsStore()
 
 const showCreateModal = ref(false)
+const loadError = ref<string | null>(null)
 const viewingStoryIndex = ref<number | null>(null)
 const activeTab = ref<'circle' | 'trending' | 'saved'>('circle')
 
@@ -34,17 +35,30 @@ const filteredPosts = computed(() => {
   return feedStore.posts
 })
 
-function handleAddStory() {
+onMounted(async () => {
+  try {
+    await Promise.all([feedStore.fetchFeed(), eventsStore.fetchEvents()])
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to load the feed.'
+  }
+})
+
+async function handleAddStory() {
   const url = prompt('Enter image URL for your 24h Homies Moment:', 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80')
   if (url) {
     const caption = prompt('Add an optional caption:') || ''
-    feedStore.createStory(url, caption)
+    try {
+      await feedStore.createStory(url, caption)
+    } catch (error) {
+      loadError.value = error instanceof Error ? error.message : 'Unable to create the story.'
+    }
   }
 }
 </script>
 
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
+    <p v-if="loadError" class="mb-4 text-xs text-rose-300">{{ loadError }}</p>
     <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
       
       <!-- Left / Main Feed Column (8 cols on desktop) -->
