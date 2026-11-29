@@ -105,10 +105,10 @@ function quickDemoLogin(persona: 'vipul' | 'roxy') {
         </button>
       </form>
 
-      <!-- Quick 1-Click Persona Login -->
-      <div class="mt-6 pt-5 border-t border-chocolate-800/80">
+      <!-- Quick 1-Click Persona Login (DEV ONLY) -->
+      <div v-if="auth.isDev" class="mt-6 pt-5 border-t border-chocolate-800/80">
         <p class="text-[11px] text-cream-400/80 text-center mb-2.5">
-          Fast Demo Access:
+          Fast Demo Access (Dev Only):
         </p>
         <div class="grid grid-cols-2 gap-2">
           <button 

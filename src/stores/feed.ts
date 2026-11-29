@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { SEED_POSTS, SEED_STORIES } from '../lib/mockData'
-import { Post, Story, Comment } from '../types'
+import { Post, Story } from '../types'
 import { useAuthStore } from './auth'
 
 export const useFeedStore = defineStore('feed', () => {
@@ -59,25 +59,29 @@ export const useFeedStore = defineStore('feed', () => {
     if (!auth.profile) throw new Error('Must be logged in to create post')
 
     isSubmitting.value = true
-    try {
-      const newPost: Post = {
-        id: 'post-' + Date.now(),
-        author_id: auth.profile.id,
-        author: auth.profile,
-        content: payload.content,
-        media_urls: payload.mediaUrls || [],
-        media_type: payload.mediaType || (payload.mediaUrls?.length ? 'image' : 'text'),
-        likes_count: 0,
-        comments_count: 0,
-        shares_count: 0,
-        visibility: payload.visibility || 'circle',
-        is_pinned: false,
-        location_tag: payload.locationTag,
-        created_at: new Date().toISOString(),
-        has_liked: false,
-        is_saved: false
-      }
+    const tempId = 'post-' + Date.now()
+    const newPost: Post = {
+      id: tempId,
+      author_id: auth.profile.id,
+      author: auth.profile,
+      content: payload.content,
+      media_urls: payload.mediaUrls || [],
+      media_type: payload.mediaType || (payload.mediaUrls?.length ? 'image' : 'text'),
+      likes_count: 0,
+      comments_count: 0,
+      shares_count: 0,
+      visibility: payload.visibility || 'circle',
+      is_pinned: false,
+      location_tag: payload.locationTag,
+      created_at: new Date().toISOString(),
+      has_liked: false,
+      is_saved: false
+    }
 
+    // Optimistic UI insertion
+    posts.value.unshift(newPost)
+
+    try {
       if (isSupabaseConfigured) {
         const { data, error } = await supabase
           .from('posts')
@@ -93,11 +97,19 @@ export const useFeedStore = defineStore('feed', () => {
           .single()
 
         if (error) throw error
-        if (data) posts.value.unshift(data)
-      } else {
-        posts.value.unshift(newPost)
+        if (data) {
+          // Replace optimistic post with confirmed DB record
+          const idx = posts.value.findIndex(p => p.id === tempId)
+          if (idx !== -1) {
+            posts.value[idx] = data
+          }
+        }
       }
       return newPost
+    } catch (err) {
+      // Rollback on failure
+      posts.value = posts.value.filter(p => p.id !== tempId)
+      throw err
     } finally {
       isSubmitting.value = false
     }
@@ -108,14 +120,33 @@ export const useFeedStore = defineStore('feed', () => {
     const target = posts.value.find(p => p.id === postId)
     if (!target) return
 
+    // Save previous state for rollback
+    const previousHasLiked = target.has_liked
+    const previousCount = target.likes_count
+
+    // Optimistic mutation
     target.has_liked = !target.has_liked
     target.likes_count += target.has_liked ? 1 : -1
 
     if (isSupabaseConfigured && auth.profile) {
-      if (target.has_liked) {
-        await supabase.from('post_likes').insert({ post_id: postId, user_id: auth.profile.id })
-      } else {
-        await supabase.from('post_likes').delete().match({ post_id: postId, user_id: auth.profile.id })
+      try {
+        if (target.has_liked) {
+          const { error } = await supabase
+            .from('post_likes')
+            .insert({ post_id: postId, user_id: auth.profile.id })
+          if (error) throw error
+        } else {
+          const { error } = await supabase
+            .from('post_likes')
+            .delete()
+            .match({ post_id: postId, user_id: auth.profile.id })
+          if (error) throw error
+        }
+      } catch (err) {
+        // Rollback
+        target.has_liked = previousHasLiked
+        target.likes_count = previousCount
+        console.error('Like toggle failed, rolled back:', err)
       }
     }
   }
@@ -130,6 +161,19 @@ export const useFeedStore = defineStore('feed', () => {
     } else {
       savedPostIds.value = savedPostIds.value.filter(id => id !== postId)
     }
+
+    const auth = useAuthStore()
+    if (isSupabaseConfigured && auth.profile) {
+      try {
+        if (target.is_saved) {
+          await supabase.from('saved_posts').insert({ post_id: postId, user_id: auth.profile.id })
+        } else {
+          await supabase.from('saved_posts').delete().match({ post_id: postId, user_id: auth.profile.id })
+        }
+      } catch (e) {
+        console.warn('Bookmark sync error:', e)
+      }
+    }
   }
 
   async function addComment(postId: string, content: string, parentId?: string) {
@@ -142,19 +186,33 @@ export const useFeedStore = defineStore('feed', () => {
     }
 
     if (isSupabaseConfigured) {
-      await supabase.from('comments').insert({
-        post_id: postId,
-        author_id: auth.profile.id,
-        content,
-        parent_id: parentId || null
-      })
+      try {
+        const { error } = await supabase.from('comments').insert({
+          post_id: postId,
+          author_id: auth.profile.id,
+          content,
+          parent_id: parentId || null
+        })
+        if (error) throw error
+      } catch (err) {
+        if (target) target.comments_count = Math.max(0, target.comments_count - 1)
+        console.error('Comment insertion failed, rolled back:', err)
+      }
     }
   }
 
   async function deletePost(postId: string) {
+    const previousPosts = [...posts.value]
     posts.value = posts.value.filter(p => p.id !== postId)
+
     if (isSupabaseConfigured) {
-      await supabase.from('posts').delete().eq('id', postId)
+      try {
+        const { error } = await supabase.from('posts').delete().eq('id', postId)
+        if (error) throw error
+      } catch (err) {
+        posts.value = previousPosts
+        console.error('Delete post failed, rolled back:', err)
+      }
     }
   }
 
@@ -174,16 +232,24 @@ export const useFeedStore = defineStore('feed', () => {
       views_count: 0
     }
 
-    if (isSupabaseConfigured) {
-      const { data } = await supabase.from('stories').insert({
-        author_id: auth.profile.id,
-        media_url: mediaUrl,
-        caption
-      }).select().single()
+    stories.value.unshift(newStory)
 
-      if (data) stories.value.unshift({ ...newStory, id: data.id })
-    } else {
-      stories.value.unshift(newStory)
+    if (isSupabaseConfigured) {
+      try {
+        const { data, error } = await supabase.from('stories').insert({
+          author_id: auth.profile.id,
+          media_url: mediaUrl,
+          caption
+        }).select().single()
+
+        if (error) throw error
+        if (data) {
+          newStory.id = data.id
+        }
+      } catch (err) {
+        stories.value = stories.value.filter(s => s.id !== newStory.id)
+        console.error('Story creation failed, rolled back:', err)
+      }
     }
   }
 

@@ -233,10 +233,10 @@ function selectPersona(p: any) {
               </router-link>
             </div>
 
-            <!-- Quick Switcher for Testing Different Circle Friends -->
-            <div class="pt-2 border-t border-chocolate-800/80">
+            <!-- Quick Switcher for Testing Different Circle Friends (DEVELOPMENT ONLY) -->
+            <div v-if="auth.isDev" class="pt-2 border-t border-chocolate-800/80">
               <p class="text-[10px] uppercase font-bold text-cream-400/70 px-3 mb-1">
-                Demo Switch Persona
+                Demo Switch Persona (Dev Only)
               </p>
               <div class="grid grid-cols-3 gap-1 px-1">
                 <button

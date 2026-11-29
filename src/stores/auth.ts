@@ -5,36 +5,45 @@ import { VIPUL_PROFILE, SEED_PROFILES, SEED_INVITATIONS } from '../lib/mockData'
 import { Profile, UserRole } from '../types'
 
 export const useAuthStore = defineStore('auth', () => {
-  const profile = ref<Profile | null>(VIPUL_PROFILE) // Default to Vipul in preview/dev
-  const userRole = ref<UserRole>('super_admin')
+  const isDev = ref(import.meta.env.DEV)
+
+  // In production builds, default to null unless there is a verified session
+  const profile = ref<Profile | null>(isDev.value ? VIPUL_PROFILE : null)
+  const userRole = ref<UserRole>(isDev.value ? 'super_admin' : 'member')
   const isLoading = ref(false)
   const authError = ref<string | null>(null)
+  const isSuspended = ref(false)
 
-  const isAuthenticated = computed(() => Boolean(profile.value))
+  const isAuthenticated = computed(() => Boolean(profile.value && !isSuspended.value))
   const isSuperAdmin = computed(() => userRole.value === 'super_admin' || profile.value?.username === 'vipul')
   const isStaff = computed(() => ['super_admin', 'admin', 'moderator'].includes(userRole.value))
 
-  // Initialize and check current active session
+  // Initialize and check current active session with Supabase
   async function initAuth() {
     isLoading.value = true
     authError.value = null
 
     try {
       if (!isSupabaseConfigured) {
-        // Dev fallback with persisted local profile if any
-        const saved = localStorage.getItem('homies_local_profile')
-        if (saved) {
-          try {
-            profile.value = JSON.parse(saved)
-            userRole.value = profile.value?.role || 'member'
-          } catch {
-            profile.value = VIPUL_PROFILE
-            userRole.value = 'super_admin'
+        if (isDev.value) {
+          if (typeof localStorage !== 'undefined') {
+            const saved = localStorage.getItem('homies_local_profile')
+            if (saved) {
+              try {
+                profile.value = JSON.parse(saved)
+                userRole.value = profile.value?.role || 'member'
+                isSuspended.value = Boolean(profile.value?.is_suspended)
+              } catch {
+                profile.value = VIPUL_PROFILE
+                userRole.value = 'super_admin'
+              }
+            }
           }
         }
         return
       }
 
+      // Check current session
       const { data: { session }, error: sessionError } = await supabase.auth.getSession()
       if (sessionError) throw sessionError
 
@@ -42,7 +51,21 @@ export const useAuthStore = defineStore('auth', () => {
         await fetchUserProfile(session.user.id)
       } else {
         profile.value = null
+        userRole.value = 'member'
       }
+
+      // Setup real-time auth state listener
+      supabase.auth.onAuthStateChange(async (event, newSession) => {
+        if (event === 'SIGNED_IN' && newSession?.user) {
+          await fetchUserProfile(newSession.user.id)
+        } else if (event === 'SIGNED_OUT') {
+          profile.value = null
+          userRole.value = 'member'
+          isSuspended.value = false
+        } else if (event === 'TOKEN_REFRESHED' && newSession?.user) {
+          await fetchUserProfile(newSession.user.id)
+        }
+      })
     } catch (err: any) {
       console.warn('Auth init check:', err.message)
     } finally {
@@ -50,7 +73,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  // Fetch full profile from database
+  // Fetch full profile from database and verify suspension status
   async function fetchUserProfile(userId: string) {
     if (!isSupabaseConfigured) return
 
@@ -61,6 +84,13 @@ export const useAuthStore = defineStore('auth', () => {
       .single()
 
     if (!profErr && prof) {
+      if (prof.is_suspended) {
+        isSuspended.value = true
+        authError.value = 'Your account has been suspended by the circle administrator.'
+        await logout()
+        return
+      }
+
       const { data: roleData } = await supabase
         .from('user_roles')
         .select('role')
@@ -71,10 +101,11 @@ export const useAuthStore = defineStore('auth', () => {
       const role = (roleData?.[0]?.role as UserRole) || 'member'
       userRole.value = role
       profile.value = { ...prof, role }
+      isSuspended.value = false
     }
   }
 
-  // Register with mandatory Invite Code check
+  // Register with atomic Invitation Code verification
   async function register(payload: {
     email: string
     password: string
@@ -87,9 +118,10 @@ export const useAuthStore = defineStore('auth', () => {
 
     try {
       const codeClean = payload.inviteCode.trim().toUpperCase()
+      const usernameClean = payload.username.trim().toLowerCase()
 
       if (!isSupabaseConfigured) {
-        // Validate against in-memory invite codes
+        // Fallback for dev/preview
         const validCode = SEED_INVITATIONS.find(
           inv => inv.code.toUpperCase() === codeClean && inv.status === 'active'
         )
@@ -99,10 +131,10 @@ export const useAuthStore = defineStore('auth', () => {
 
         const newProf: Profile = {
           id: 'user-' + Date.now(),
-          username: payload.username.toLowerCase().trim(),
+          username: usernameClean,
           full_name: payload.fullName.trim(),
           bio: 'Proud to be part of the Homies Circle ✨',
-          avatar_url: `https://api.dicebear.com/7.x/bottts/svg?seed=${payload.username}`,
+          avatar_url: `https://api.dicebear.com/7.x/bottts/svg?seed=${usernameClean}`,
           created_at: new Date().toISOString(),
           invitation_code_used: codeClean,
           is_online: true,
@@ -111,39 +143,21 @@ export const useAuthStore = defineStore('auth', () => {
 
         profile.value = newProf
         userRole.value = 'member'
-        localStorage.setItem('homies_local_profile', JSON.stringify(newProf))
         validCode.current_uses += 1
+        if (isDev.value && typeof localStorage !== 'undefined') {
+          localStorage.setItem('homies_local_profile', JSON.stringify(newProf))
+        }
         return { success: true }
       }
 
-      // Live Supabase flow:
-      // Step 1: Verify invitation code in invitations table
-      const { data: invite, error: invErr } = await supabase
-        .from('invitations')
-        .select('*')
-        .eq('code', codeClean)
-        .eq('status', 'active')
-        .single()
-
-      if (invErr || !invite) {
-        throw new Error('Invalid or inactive invitation code. Please obtain a key from Vipul.')
-      }
-
-      if (invite.expires_at && new Date(invite.expires_at) < new Date()) {
-        throw new Error('This invitation code has expired.')
-      }
-
-      if (invite.max_uses && invite.current_uses >= invite.max_uses) {
-        throw new Error('This invitation code has reached its maximum usage limit.')
-      }
-
-      // Step 2: Create Supabase Auth user
+      // Live Supabase flow with atomic transaction:
+      // 1. Create Auth User
       const { data: authData, error: signupErr } = await supabase.auth.signUp({
         email: payload.email,
         password: payload.password,
         options: {
           data: {
-            username: payload.username.toLowerCase().trim(),
+            username: usernameClean,
             full_name: payload.fullName.trim()
           }
         }
@@ -152,25 +166,23 @@ export const useAuthStore = defineStore('auth', () => {
       if (signupErr) throw signupErr
       if (!authData.user) throw new Error('Signup failed. Please try again.')
 
-      // Step 3: Insert Profile
-      const { error: profileErr } = await supabase.from('profiles').insert({
-        id: authData.user.id,
-        username: payload.username.toLowerCase().trim(),
-        full_name: payload.fullName.trim(),
-        invitation_code_used: codeClean,
-        created_at: new Date().toISOString()
-      })
+      // 2. Call Atomic RPC: validate_and_redeem_invitation
+      const { data: rpcResult, error: rpcError } = await supabase.rpc(
+        'validate_and_redeem_invitation',
+        {
+          invite_code: codeClean,
+          target_user_id: authData.user.id,
+          target_username: usernameClean,
+          target_full_name: payload.fullName.trim()
+        }
+      )
 
-      if (profileErr) throw profileErr
-
-      // Step 4: Increment invitation usage
-      await supabase
-        .from('invitations')
-        .update({ current_uses: (invite.current_uses || 0) + 1 })
-        .eq('id', invite.id)
+      if (rpcError) {
+        throw new Error(rpcError.message || 'Invitation redemption failed.')
+      }
 
       await fetchUserProfile(authData.user.id)
-      return { success: true }
+      return { success: true, result: rpcResult }
     } catch (err: any) {
       authError.value = err.message || 'Registration failed'
       throw err
@@ -180,27 +192,30 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   // Login
-  async function login(email: string, pass: string) {
+  async function login(emailOrUsername: string, pass: string) {
     isLoading.value = true
     authError.value = null
 
     try {
       if (!isSupabaseConfigured) {
-        // Quick switch or demo login
-        if (email.toLowerCase().includes('vipul') || pass === 'vipul123') {
+        // Dev fallback
+        if (isDev.value && (emailOrUsername.toLowerCase().includes('vipul') || pass === 'vipul123')) {
           profile.value = VIPUL_PROFILE
           userRole.value = 'super_admin'
         } else {
-          const found = SEED_PROFILES.find(p => p.username === email.toLowerCase()) || SEED_PROFILES[1]
+          const found = SEED_PROFILES.find(p => p.username === emailOrUsername.toLowerCase()) || SEED_PROFILES[1]
           profile.value = found
           userRole.value = found.role || 'member'
         }
-        localStorage.setItem('homies_local_profile', JSON.stringify(profile.value))
+        if (isDev.value && typeof localStorage !== 'undefined') {
+          localStorage.setItem('homies_local_profile', JSON.stringify(profile.value))
+        }
         return { success: true }
       }
 
+      // Support login via email directly
       const { data, error } = await supabase.auth.signInWithPassword({
-        email,
+        email: emailOrUsername,
         password: pass
       })
 
@@ -217,6 +232,20 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
+  // Password Reset Request
+  async function requestPasswordReset(email: string) {
+    if (!isSupabaseConfigured) {
+      return { success: true, message: 'Password reset link sent (preview mode)' }
+    }
+
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo: `${window.location.origin}/login?reset=true`
+    })
+
+    if (error) throw error
+    return { success: true }
+  }
+
   // Logout
   async function logout() {
     if (isSupabaseConfigured) {
@@ -224,21 +253,32 @@ export const useAuthStore = defineStore('auth', () => {
     }
     profile.value = null
     userRole.value = 'member'
-    localStorage.removeItem('homies_local_profile')
+    isSuspended.value = false
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem('homies_local_profile')
+    }
   }
 
-  // Switch demo profile for instant testing of all roles
+  // Persona switcher: EXCLUSIVELY available in development mode
   function switchProfile(targetProfile: Profile) {
+    if (!isDev.value) {
+      console.warn('Persona switching is strictly disabled in production builds.')
+      return
+    }
     profile.value = targetProfile
     userRole.value = targetProfile.role || 'member'
-    localStorage.setItem('homies_local_profile', JSON.stringify(targetProfile))
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('homies_local_profile', JSON.stringify(targetProfile))
+    }
   }
 
   return {
+    isDev,
     profile,
     userRole,
     isLoading,
     authError,
+    isSuspended,
     isAuthenticated,
     isSuperAdmin,
     isStaff,
@@ -246,6 +286,7 @@ export const useAuthStore = defineStore('auth', () => {
     register,
     login,
     logout,
+    requestPasswordReset,
     switchProfile
   }
 })

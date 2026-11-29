@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed, nextTick } from 'vue'
+import { ref, computed, nextTick, onMounted, onUnmounted } from 'vue'
 import { useChatStore } from '../stores/chat'
 import { useAuthStore } from '../stores/auth'
 import { SEED_PROFILES } from '../lib/mockData'
@@ -17,6 +17,10 @@ import {
 
 const chatStore = useChatStore()
 const auth = useAuthStore()
+
+onUnmounted(() => {
+  chatStore.unsubscribe()
+})
 
 const messageText = ref('')
 const showNewGroupModal = ref(false)

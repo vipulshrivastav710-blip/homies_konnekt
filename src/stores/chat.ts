@@ -4,6 +4,7 @@ import { supabase, isSupabaseConfigured } from '../lib/supabase'
 import { SEED_CONVERSATIONS, SEED_PROFILES } from '../lib/mockData'
 import { Conversation, Message, Profile } from '../types'
 import { useAuthStore } from './auth'
+import type { RealtimeChannel } from '@supabase/supabase-js'
 
 export const useChatStore = defineStore('chat', () => {
   const conversations = ref<Conversation[]>(JSON.parse(JSON.stringify(SEED_CONVERSATIONS)))
@@ -52,8 +53,8 @@ export const useChatStore = defineStore('chat', () => {
   })
 
   const isTyping = ref<Record<string, boolean>>({})
-
   const currentConversation = ref<Conversation | null>(conversations.value[0])
+  let activeRealtimeChannel: RealtimeChannel | null = null
 
   function selectConversation(id: string) {
     activeConversationId.value = id
@@ -62,6 +63,87 @@ export const useChatStore = defineStore('chat', () => {
       currentConversation.value = found
       found.unread_count = 0
     }
+
+    if (isSupabaseConfigured) {
+      fetchMessagesForConversation(id)
+      subscribeToConversation(id)
+    }
+  }
+
+  async function fetchMessagesForConversation(convId: string) {
+    if (!isSupabaseConfigured) return
+
+    try {
+      const { data, error } = await supabase
+        .from('messages')
+        .select(`
+          *,
+          sender:profiles(*)
+        `)
+        .eq('conversation_id', convId)
+        .order('created_at', { ascending: true })
+
+      if (!error && data) {
+        messages.value[convId] = data
+      }
+    } catch (err) {
+      console.warn('Fetch messages error:', err)
+    }
+  }
+
+  function subscribeToConversation(convId: string) {
+    if (!isSupabaseConfigured) return
+
+    // Clean up previous subscription to prevent memory leaks
+    if (activeRealtimeChannel) {
+      supabase.removeChannel(activeRealtimeChannel)
+      activeRealtimeChannel = null
+    }
+
+    activeRealtimeChannel = supabase
+      .channel(`chat:${convId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'messages',
+          filter: `conversation_id=eq.${convId}`
+        },
+        async (payload) => {
+          const auth = useAuthStore()
+          // If the message was sent by someone else, load author details and append
+          if (payload.new && payload.new.sender_id !== auth.profile?.id) {
+            const { data: senderProf } = await supabase
+              .from('profiles')
+              .select('*')
+              .eq('id', payload.new.sender_id)
+              .single()
+
+            const incomingMessage: Message = {
+              ...(payload.new as Message),
+              sender: senderProf || undefined
+            }
+
+            if (!messages.value[convId]) {
+              messages.value[convId] = []
+            }
+
+            // Deduplicate if already present
+            if (!messages.value[convId].some(m => m.id === incomingMessage.id)) {
+              messages.value[convId].push(incomingMessage)
+            }
+          }
+        }
+      )
+      .subscribe()
+  }
+
+  function unsubscribe() {
+    if (activeRealtimeChannel) {
+      supabase.removeChannel(activeRealtimeChannel)
+      activeRealtimeChannel = null
+    }
   }
 
   async function sendMessage(content: string, mediaUrl?: string, mediaType: Message['media_type'] = 'text') {
@@ -69,8 +151,9 @@ export const useChatStore = defineStore('chat', () => {
     if (!auth.profile) return
     const convId = activeConversationId.value
 
+    const tempId = 'msg-' + Date.now()
     const newMsg: Message = {
-      id: 'msg-' + Date.now(),
+      id: tempId,
       conversation_id: convId,
       sender_id: auth.profile.id,
       sender: auth.profile,
@@ -85,7 +168,7 @@ export const useChatStore = defineStore('chat', () => {
     }
     messages.value[convId].push(newMsg)
 
-    // Update conversation last message
+    // Update conversation last message optimistically
     const conv = conversations.value.find(c => c.id === convId)
     if (conv) {
       conv.last_message = newMsg
@@ -93,18 +176,37 @@ export const useChatStore = defineStore('chat', () => {
     }
 
     if (isSupabaseConfigured) {
-      await supabase.from('messages').insert({
-        conversation_id: convId,
-        sender_id: auth.profile.id,
-        content,
-        media_url: mediaUrl,
-        media_type: mediaType
-      })
+      try {
+        const { data, error } = await supabase
+          .from('messages')
+          .insert({
+            conversation_id: convId,
+            sender_id: auth.profile.id,
+            content,
+            media_url: mediaUrl,
+            media_type: mediaType
+          })
+          .select(`*, sender:profiles(*)`)
+          .single()
+
+        if (error) throw error
+        if (data) {
+          // Replace temp msg with confirmed message
+          const idx = messages.value[convId].findIndex(m => m.id === tempId)
+          if (idx !== -1) {
+            messages.value[convId][idx] = data
+          }
+        }
+      } catch (err) {
+        // Rollback
+        messages.value[convId] = messages.value[convId].filter(m => m.id !== tempId)
+        console.error('Failed to send message, rolled back:', err)
+        throw err
+      }
     }
   }
 
   function startDirectChat(targetUser: Profile) {
-    // Check if conversation already exists
     let existing = conversations.value.find(
       c => !c.is_group && c.members.some(m => m.id === targetUser.id)
     )
@@ -167,6 +269,7 @@ export const useChatStore = defineStore('chat', () => {
     selectConversation,
     sendMessage,
     startDirectChat,
-    createGroup
+    createGroup,
+    unsubscribe
   }
 })

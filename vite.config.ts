@@ -33,7 +33,30 @@ export default defineConfig({
         ]
       },
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff2}']
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,jpeg,woff2}'],
+        // Security rule: Never cache private messages, auth tokens, or Supabase backend API calls
+        navigateFallbackDenylist: [/^\/rest\/v1/, /^\/auth\/v1/, /^\/realtime/],
+        runtimeCaching: [
+          {
+            urlPattern: /^https:\/\/fonts\.(?:googleapis|gstatic)\.com\/.*/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'google-fonts-cache',
+              expiration: {
+                maxEntries: 10,
+                maxAgeSeconds: 60 * 60 * 24 * 365 // 1 year
+              },
+              cacheableResponse: {
+                statuses: [0, 200]
+              }
+            }
+          },
+          {
+            // Explicitly force NetworkOnly for any Supabase API requests (NEVER CACHE)
+            urlPattern: /.*(?:supabase\.co)\/(?:rest|auth|storage|realtime)\/.*/i,
+            handler: 'NetworkOnly'
+          }
+        ]
       }
     })
   ],
