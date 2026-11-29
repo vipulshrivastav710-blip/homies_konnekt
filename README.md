@@ -26,8 +26,9 @@
 
 ### 1. 🔒 Private Membership & Authentication
 - **Strict Invite-Only Architecture**: Registration requires a cryptographic invitation code authorized by **Vipul**.
+- **Verified Sign-In**: Email OTP, SMS OTP, or Google OAuth; new accounts redeem an invitation only after identity verification.
 - **Role-Based Access Control (RBAC)**: `super_admin` (Vipul root), `admin`, `moderator`, and `member`.
-- **Database-Backed Roles**: Secure PostgreSQL policies; no client-side privilege escalation.
+- **Database-Enforced Admin Access**: Active-profile checks, restricted role-management RPCs, and PostgreSQL RLS protect admin data and actions.
 - **Session Management**: Supabase Auth with automated token refreshing and profile hydration.
 
 ### 2. 📰 Social Feed & Timeline

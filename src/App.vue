@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from './stores/auth'
 import Navbar from './components/Navbar.vue'
@@ -10,10 +10,6 @@ const route = useRoute()
 const auth = useAuthStore()
 
 const showCreateModal = ref(false)
-
-onMounted(async () => {
-  await auth.initAuth()
-})
 </script>
 
 <template>

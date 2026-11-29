@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useAdminStore } from '../stores/admin'
 import { useAuthStore } from '../stores/auth'
 import { useFunStore } from '../stores/fun'
@@ -30,9 +30,9 @@ const funStore = useFunStore()
 const activeTab = ref<'overview' | 'members' | 'invitations' | 'reports' | 'announcements' | 'audit'>('overview')
 
 // Invite Code Generator form
-const inviteCodeInput = ref('')
 const inviteMaxUses = ref(5)
 const inviteNotes = ref('')
+const adminError = ref('')
 
 // Announcement form
 const annTitle = ref('')
@@ -50,40 +50,65 @@ const filteredMembers = computed(() => {
   )
 })
 
-function handleGenerateInvite() {
-  const newInv = adminStore.generateInvitation({
-    code: inviteCodeInput.value || undefined,
+async function handleGenerateInvite() {
+  adminError.value = ''
+  try {
+    const newInv = await adminStore.generateInvitation({
     maxUses: Number(inviteMaxUses.value),
     notes: inviteNotes.value.trim() || undefined
-  })
-  inviteCodeInput.value = ''
-  inviteNotes.value = ''
-  confetti({ particleCount: 30, spread: 60 })
-  alert(`✅ Invitation code ${newInv.code} generated successfully!`)
+    })
+    inviteNotes.value = ''
+    confetti({ particleCount: 30, spread: 60 })
+    alert(`Invitation code ${newInv.code} generated successfully.`)
+  } catch (error: unknown) {
+    adminError.value = error instanceof Error ? error.message : 'Unable to create invitation.'
+  }
 }
 
-function handleAddAnnouncement() {
+async function handleAddAnnouncement() {
   if (!annTitle.value.trim() || !annContent.value.trim()) return
 
-  funStore.announcements.unshift({
-    id: 'ann-' + Date.now(),
-    title: annTitle.value.trim(),
-    content: annContent.value.trim(),
-    priority: annPriority.value,
-    is_pinned: true,
-    created_by: auth.profile?.id || 'vipul',
-    created_at: new Date().toISOString()
-  })
-
-  adminStore.logAudit('CREATE_ANNOUNCEMENT', 'ANNOUNCEMENT', undefined, { title: annTitle.value })
-  annTitle.value = ''
-  annContent.value = ''
-  alert('📢 Announcement broadcasted to all Homies members!')
+  adminError.value = ''
+  try {
+    const announcement = await adminStore.createAnnouncement({
+      title: annTitle.value,
+      content: annContent.value,
+      priority: annPriority.value
+    })
+    funStore.announcements.unshift(announcement)
+    annTitle.value = ''
+    annContent.value = ''
+    alert('Announcement broadcasted to all Homies members.')
+  } catch (error: unknown) {
+    adminError.value = error instanceof Error ? error.message : 'Unable to publish announcement.'
+  }
 }
+
+async function runAdminAction(action: () => Promise<unknown>) {
+  adminError.value = ''
+  try {
+    await action()
+  } catch (error: unknown) {
+    adminError.value = error instanceof Error ? error.message : 'The admin action failed.'
+  }
+}
+
+function handleRoleChange(memberId: string, event: Event) {
+  const select = event.target
+  if (!(select instanceof HTMLSelectElement)) return
+  void runAdminAction(() => adminStore.updateMemberRole(memberId, select.value as UserRole))
+}
+
+onMounted(() => {
+  void runAdminAction(() => adminStore.loadDashboard())
+})
 </script>
 
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <div v-if="adminError" role="alert" class="mb-5 p-3 rounded-xl bg-rose-500/20 border border-rose-500/40 text-sm text-rose-200">
+      {{ adminError }}
+    </div>
     
     <!-- Top Super Admin Banner -->
     <div class="glass-panel-glow rounded-3xl p-6 sm:p-8 border border-chocolate-700/80 mb-8 relative overflow-hidden">
@@ -92,7 +117,7 @@ function handleAddAnnouncement() {
           <div class="flex items-center gap-2 mb-1">
             <span class="text-xs uppercase font-extrabold tracking-wider px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center gap-1">
               <ShieldCheck class="w-3.5 h-3.5 text-amber-400" />
-              Founder & Super Admin Command Center
+              {{ auth.isSuperAdmin ? 'Founder & Super Admin Command Center' : 'Staff Administration' }}
             </span>
           </div>
           <h1 class="font-display font-black text-2xl sm:text-3xl text-cream-50 mt-1">
@@ -107,7 +132,7 @@ function handleAddAnnouncement() {
           <img :src="auth.profile?.avatar_url" class="w-10 h-10 rounded-full object-cover ring-2 ring-amber-400" />
           <div>
             <p class="text-xs font-bold text-cream-50 leading-tight">{{ auth.profile?.full_name }}</p>
-            <p class="text-[10px] text-amber-300 font-semibold uppercase">Super Admin Access</p>
+            <p class="text-[10px] text-amber-300 font-semibold uppercase">{{ auth.userRole.replace('_', ' ') }} Access</p>
           </div>
         </div>
       </div>
@@ -182,10 +207,6 @@ function handleAddAnnouncement() {
             Quick Generate Invite Code
           </h3>
           <div class="space-y-3">
-            <div>
-              <label class="text-xs text-cream-300 font-medium block mb-1">Custom Code (Optional, leave blank for auto)</label>
-              <input v-model="inviteCodeInput" type="text" placeholder="e.g. HOMIES-VIPUL-VIP" class="w-full bg-chocolate-900 border border-chocolate-700 rounded-xl px-3 py-2 text-xs text-cream-50 focus:outline-none focus:border-mint-400 uppercase" />
-            </div>
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <label class="text-xs text-cream-300 font-medium block mb-1">Max Usages</label>
@@ -196,7 +217,8 @@ function handleAddAnnouncement() {
                 <input v-model="inviteNotes" type="text" placeholder="For College Besties" class="w-full bg-chocolate-900 border border-chocolate-700 rounded-xl px-3 py-2 text-xs text-cream-50 focus:outline-none focus:border-mint-400" />
               </div>
             </div>
-            <button @click="handleGenerateInvite" class="w-full py-2.5 rounded-xl bg-mint-500 hover:bg-mint-400 text-chocolate-950 font-bold text-xs shadow-glow-mint transition-all">
+            <p class="text-[11px] text-cream-400">Keys are generated with cryptographic randomness and should be shared privately.</p>
+            <button :disabled="adminStore.isLoading" @click="handleGenerateInvite" class="w-full py-2.5 rounded-xl bg-mint-500 hover:bg-mint-400 text-chocolate-950 font-bold text-xs shadow-glow-mint transition-all disabled:opacity-50">
               Generate & Activate Key
             </button>
           </div>
@@ -266,8 +288,8 @@ function handleAddAnnouncement() {
               <td class="p-4">
                 <select 
                   :value="member.role || 'member'" 
-                  :disabled="member.username === 'vipul'"
-                  @change="(e: any) => adminStore.updateMemberRole(member.id, e.target.value as UserRole)"
+                  :disabled="member.username === 'vipul' || !auth.isSuperAdmin"
+                  @change="handleRoleChange(member.id, $event)"
                   class="bg-chocolate-900 border border-chocolate-700 text-cream-100 rounded-lg px-2 py-1 text-xs focus:outline-none focus:border-mint-400 disabled:opacity-50"
                 >
                   <option value="member">Member</option>
@@ -289,8 +311,8 @@ function handleAddAnnouncement() {
               </td>
               <td class="p-4 text-right">
                 <button 
-                  v-if="member.username !== 'vipul'"
-                  @click="adminStore.toggleSuspendMember(member.id)"
+                  v-if="member.username !== 'vipul' && (auth.isSuperAdmin || auth.userRole === 'admin')"
+                  @click="runAdminAction(() => adminStore.toggleSuspendMember(member.id))"
                   class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors"
                   :class="member.is_suspended ? 'bg-mint-500/20 text-mint-400 hover:bg-mint-500/30' : 'bg-rose-500/20 text-rose-300 hover:bg-rose-500/30'"
                 >
@@ -336,7 +358,7 @@ function handleAddAnnouncement() {
             <span>Used: {{ inv.current_uses }} / {{ inv.max_uses }} times</span>
             <button 
               v-if="inv.status === 'active'"
-              @click="adminStore.revokeInvitation(inv.id)"
+              @click="runAdminAction(() => adminStore.revokeInvitation(inv.id))"
               class="text-xs text-rose-400 hover:underline font-semibold"
             >
               Revoke Key
@@ -369,13 +391,13 @@ function handleAddAnnouncement() {
 
           <div class="flex items-center justify-end gap-2 pt-2 border-t border-chocolate-800">
             <button 
-              @click="adminStore.resolveReport(rep.id, 'dismissed')"
+              @click="runAdminAction(() => adminStore.resolveReport(rep.id, 'dismissed'))"
               class="px-3 py-1.5 rounded-xl bg-chocolate-800 text-cream-300 text-xs font-medium hover:bg-chocolate-700"
             >
               Dismiss
             </button>
             <button 
-              @click="adminStore.resolveReport(rep.id, 'resolved', 'Content removed by Super Admin')"
+              @click="runAdminAction(() => adminStore.resolveReport(rep.id, 'resolved', 'Content removed by staff'))"
               class="px-3 py-1.5 rounded-xl bg-rose-500 text-white text-xs font-bold hover:bg-rose-600"
             >
               Remove & Resolve
