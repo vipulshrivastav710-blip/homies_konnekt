@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useFeedStore } from '../stores/feed'
 import { useAuthStore } from '../stores/auth'
 import StoryViewerModal from '../components/StoryViewerModal.vue'
@@ -9,18 +9,30 @@ const feedStore = useFeedStore()
 const auth = useAuthStore()
 
 const activeViewerIndex = ref<number | null>(null)
+const loadError = ref<string | null>(null)
 
-function handleAddStory() {
+onMounted(() => {
+  void feedStore.fetchFeed().catch(error => {
+    loadError.value = error instanceof Error ? error.message : 'Unable to load stories.'
+  })
+})
+
+async function handleAddStory() {
   const url = prompt('Enter photo URL for your 24h story moment:', 'https://images.unsplash.com/photo-1522071820081-009f0129c71c?auto=format&fit=crop&w=800&q=80')
   if (url) {
     const caption = prompt('Add caption (optional):') || ''
-    feedStore.createStory(url, caption)
+    try {
+      await feedStore.createStory(url, caption)
+    } catch (error) {
+      loadError.value = error instanceof Error ? error.message : 'Unable to create the story.'
+    }
   }
 }
 </script>
 
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <p v-if="loadError" class="mb-4 text-xs text-rose-300">{{ loadError }}</p>
     
     <!-- Header banner -->
     <div class="glass-panel-glow rounded-3xl p-6 sm:p-8 border border-chocolate-700/80 mb-8 relative overflow-hidden">

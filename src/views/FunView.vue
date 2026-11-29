@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useFunStore } from '../stores/fun'
-import { useAuthStore } from '../stores/auth'
 import { SEED_PROFILES } from '../lib/mockData'
+import { isSupabaseConfigured } from '../lib/supabase'
 import { 
   Flame, 
   BarChart3, 
@@ -17,38 +17,60 @@ import {
 import confetti from 'canvas-confetti'
 
 const funStore = useFunStore()
-const auth = useAuthStore()
+const showDemoLeaderboard = import.meta.env.DEV && !isSupabaseConfigured
 
 const showCreatePollModal = ref(false)
+const loadError = ref<string | null>(null)
 const newPollQuestion = ref('')
 const newPollOptions = ref(['', ''])
+
+onMounted(() => {
+  void funStore.fetchFunData().catch(error => {
+    loadError.value = error instanceof Error ? error.message : 'Unable to load the Fun Zone.'
+  })
+})
 
 function addPollOption() {
   newPollOptions.value.push('')
 }
 
-function handleCreatePoll() {
+async function handleCreatePoll() {
   if (!newPollQuestion.value.trim()) return
-  funStore.createPoll(newPollQuestion.value.trim(), newPollOptions.value)
-  newPollQuestion.value = ''
-  newPollOptions.value = ['', '']
-  showCreatePollModal.value = false
-  confetti({ particleCount: 30, spread: 70 })
+  try {
+    await funStore.createPoll(newPollQuestion.value.trim(), newPollOptions.value)
+    newPollQuestion.value = ''
+    newPollOptions.value = ['', '']
+    showCreatePollModal.value = false
+    confetti({ particleCount: 30, spread: 70 })
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to create the poll.'
+  }
 }
 
-function handleVote(pollId: string, optId: string) {
-  funStore.votePoll(pollId, optId)
-  confetti({ particleCount: 20, spread: 50 })
+async function handleVote(pollId: string, optId: string) {
+  try {
+    await funStore.votePoll(pollId, optId)
+    loadError.value = null
+    confetti({ particleCount: 20, spread: 50 })
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to save your vote.'
+  }
 }
 
-function handleJoinChallenge(chalId: string) {
-  funStore.joinChallenge(chalId)
-  confetti({ particleCount: 40, spread: 60 })
+async function handleJoinChallenge(chalId: string) {
+  try {
+    await funStore.joinChallenge(chalId)
+    loadError.value = null
+    confetti({ particleCount: 40, spread: 60 })
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to join the challenge.'
+  }
 }
 </script>
 
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <p v-if="loadError" class="mb-4 text-xs text-rose-300">{{ loadError }}</p>
     
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
@@ -195,7 +217,7 @@ function handleJoinChallenge(chalId: string) {
         </div>
 
         <!-- Homies Friendship Leaderboard -->
-        <div class="glass-panel rounded-3xl p-6 border border-chocolate-800 space-y-4">
+        <div v-if="showDemoLeaderboard" class="glass-panel rounded-3xl p-6 border border-chocolate-800 space-y-4">
           <h3 class="font-display font-bold text-base text-cream-50 flex items-center gap-2">
             <Sparkles class="w-5 h-5 text-mint-400" />
             Friendship Leaderboard

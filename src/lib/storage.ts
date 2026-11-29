@@ -40,7 +40,11 @@ export async function uploadMedia(
   userId: string,
   file: File,
   folderPrefix?: string
-): Promise<{ url: string; error?: string }> {
+): Promise<{ url: string; path?: string; error?: string }> {
+  if (bucket === 'chat-media' && !folderPrefix) {
+    return { url: '', error: 'A conversation ID is required for private chat uploads.' }
+  }
+
   // Validate file
   const validation = validateFile(file, {
     maxSizeMB: bucket === 'avatars' ? 5 : 25
@@ -72,13 +76,12 @@ export async function uploadMedia(
     if (uploadError) throw uploadError
 
     if (bucket === 'chat-media') {
-      // Chat media uses signed URLs for maximum privacy
       const { data: signedData, error: signError } = await supabase.storage
         .from(bucket)
-        .createSignedUrl(filePath, 60 * 60 * 24 * 7) // 7 days valid
+        .createSignedUrl(filePath, 60 * 15)
 
       if (signError) throw signError
-      return { url: signedData.signedUrl }
+      return { url: signedData.signedUrl, path: filePath }
     } else {
       const { data } = supabase.storage
         .from(bucket)

@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useFeedStore } from '../stores/feed'
 import { useChatStore } from '../stores/chat'
 import { SEED_PROFILES, VIPUL_PROFILE } from '../lib/mockData'
+import { supabase, isSupabaseConfigured } from '../lib/supabase'
+import type { Profile } from '../types'
 import PostCard from '../components/PostCard.vue'
 import { 
   ShieldCheck, 
@@ -24,13 +26,57 @@ const router = useRouter()
 const auth = useAuthStore()
 const feedStore = useFeedStore()
 const chatStore = useChatStore()
+const profileError = ref<string | null>(null)
+const fallbackProfile: Profile = {
+  id: '',
+  username: '',
+  full_name: 'Member',
+  created_at: new Date(0).toISOString()
+}
+const profileUser = ref<Profile>(auth.profile || fallbackProfile)
 
-const profileUser = computed(() => {
-  const usernameParam = route.params.username as string
-  if (!usernameParam || usernameParam === auth.profile?.username) {
-    return auth.profile || VIPUL_PROFILE
+async function loadProfile() {
+  const username = route.params.username as string | undefined
+  profileError.value = null
+  if (!username || username === auth.profile?.username) {
+    profileUser.value = auth.profile || fallbackProfile
+    return
   }
-  return SEED_PROFILES.find(p => p.username === usernameParam) || auth.profile || VIPUL_PROFILE
+
+  if (isSupabaseConfigured) {
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('*')
+      .eq('username', username.toLowerCase())
+      .maybeSingle()
+    if (error) {
+      profileError.value = error.message
+      return
+    }
+    if (!data) {
+      profileError.value = 'This member profile was not found.'
+      profileUser.value = auth.profile || fallbackProfile
+      return
+    }
+    profileUser.value = data as Profile
+    return
+  }
+
+  profileUser.value = SEED_PROFILES.find(profile => profile.username === username)
+    || auth.profile
+    || VIPUL_PROFILE
+}
+
+watch(() => route.params.username, () => {
+  void loadProfile().catch(error => {
+    profileError.value = error instanceof Error ? error.message : 'Unable to load this profile.'
+  })
+}, { immediate: true })
+
+onMounted(() => {
+  void Promise.all([chatStore.fetchAvailableMembers(), feedStore.fetchFeed()]).catch(error => {
+    profileError.value = error instanceof Error ? error.message : 'Unable to load profile data.'
+  })
 })
 
 const isOwnProfile = computed(() => profileUser.value.id === auth.profile?.id)
@@ -41,14 +87,28 @@ const userPosts = computed(() => {
 
 const activeTab = ref<'posts' | 'friends'>('posts')
 
-function startChatWithUser() {
-  chatStore.startDirectChat(profileUser.value)
-  router.push('/chat')
+async function startChatWithUser() {
+  try {
+    await chatStore.startDirectChat(profileUser.value)
+    await router.push('/chat')
+  } catch (error) {
+    profileError.value = error instanceof Error ? error.message : 'Unable to start a conversation.'
+  }
+}
+
+async function startChatWithMember(user: Profile) {
+  try {
+    await chatStore.startDirectChat(user)
+    await router.push('/chat')
+  } catch (error) {
+    profileError.value = error instanceof Error ? error.message : 'Unable to start a conversation.'
+  }
 }
 </script>
 
 <template>
   <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <p v-if="profileError" class="mb-4 text-xs text-rose-300">{{ profileError }}</p>
     
     <!-- Profile Header Card -->
     <div class="glass-panel rounded-3xl overflow-hidden border border-chocolate-800 shadow-2xl mb-8">
@@ -115,7 +175,7 @@ function startChatWithUser() {
               {{ profileUser.full_name }}
             </h1>
             <span 
-              v-if="profileUser.role === 'super_admin' || profileUser.username === 'vipul'"
+              v-if="profileUser.role === 'super_admin'"
               class="text-xs font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30 flex items-center gap-1"
             >
               <ShieldCheck class="w-3.5 h-3.5" />
@@ -168,7 +228,7 @@ function startChatWithUser() {
         :class="activeTab === 'friends' ? 'bg-mint-500 text-chocolate-950 shadow-glow-mint' : 'text-cream-300 hover:text-white'"
       >
         <Users class="w-4 h-4" />
-        <span>Homies Circle ({{ SEED_PROFILES.length }})</span>
+        <span>Homies Circle ({{ chatStore.availableMembers.length }})</span>
       </button>
     </div>
 
@@ -185,7 +245,7 @@ function startChatWithUser() {
     <!-- Friends Circle Tab -->
     <div v-if="activeTab === 'friends'" class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
       <div 
-        v-for="friend in SEED_PROFILES" 
+        v-for="friend in chatStore.availableMembers"
         :key="friend.id"
         class="glass-panel rounded-2xl p-4 border border-chocolate-800/80 flex items-center justify-between"
       >
@@ -198,7 +258,7 @@ function startChatWithUser() {
         </router-link>
 
         <button 
-          @click="chatStore.startDirectChat(friend); router.push('/chat')"
+          @click="startChatWithMember(friend)"
           class="p-2 rounded-xl bg-chocolate-800 hover:bg-mint-500 hover:text-chocolate-950 text-mint-400 transition-colors"
           title="Direct Message"
         >

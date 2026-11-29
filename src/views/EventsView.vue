@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useEventsStore } from '../stores/events'
 import { useAuthStore } from '../stores/auth'
 import { 
@@ -19,6 +19,7 @@ const eventsStore = useEventsStore()
 const auth = useAuthStore()
 
 const showCreateModal = ref(false)
+const loadError = ref<string | null>(null)
 const filterType = ref<'all' | 'birthday' | 'meetup' | 'plan'>('all')
 
 const newTitle = ref('')
@@ -34,29 +35,48 @@ const filteredEvents = computed(() => {
   return eventsStore.events.filter(e => e.event_type === filterType.value)
 })
 
-function handleCreateEvent() {
+onMounted(() => {
+  void eventsStore.fetchEvents().catch(error => {
+    loadError.value = error instanceof Error ? error.message : 'Unable to load events.'
+  })
+})
+
+async function handleCreateEvent() {
   if (!newTitle.value.trim() || !newLocation.value.trim()) return
 
-  eventsStore.createEvent({
-    title: newTitle.value.trim(),
-    description: newDesc.value.trim(),
-    eventType: newType.value,
-    locationName: newLocation.value.trim(),
-    locationAddress: newAddress.value.trim() || undefined,
-    startTime: newDate.value || new Date(Date.now() + 86400000).toISOString(),
-    isSpontaneousPlan: isSpontaneous.value
-  })
+  try {
+    await eventsStore.createEvent({
+      title: newTitle.value.trim(),
+      description: newDesc.value.trim(),
+      eventType: newType.value,
+      locationName: newLocation.value.trim(),
+      locationAddress: newAddress.value.trim() || undefined,
+      startTime: newDate.value || new Date(Date.now() + 86400000).toISOString(),
+      isSpontaneousPlan: isSpontaneous.value
+    })
+    newTitle.value = ''
+    newDesc.value = ''
+    newLocation.value = ''
+    newAddress.value = ''
+    showCreateModal.value = false
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to create the event.'
+  }
+}
 
-  newTitle.value = ''
-  newDesc.value = ''
-  newLocation.value = ''
-  newAddress.value = ''
-  showCreateModal.value = false
+async function handleRsvp(eventId: string, status: 'going' | 'interested') {
+  try {
+    await eventsStore.setRsvp(eventId, status)
+    loadError.value = null
+  } catch (error) {
+    loadError.value = error instanceof Error ? error.message : 'Unable to save your RSVP.'
+  }
 }
 </script>
 
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+    <p v-if="loadError" class="mb-4 text-xs text-rose-300">{{ loadError }}</p>
     
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
@@ -181,7 +201,7 @@ function handleCreateEvent() {
 
           <div class="flex items-center gap-1.5">
             <button 
-              @click="eventsStore.setRsvp(evt.id, 'going')"
+              @click="handleRsvp(evt.id, 'going')"
               class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1"
               :class="evt.my_status === 'going' ? 'bg-mint-500 text-chocolate-950 font-bold shadow-glow-mint' : 'bg-chocolate-800 text-cream-300 hover:text-white'"
             >
@@ -190,7 +210,7 @@ function handleCreateEvent() {
             </button>
 
             <button 
-              @click="eventsStore.setRsvp(evt.id, 'interested')"
+              @click="handleRsvp(evt.id, 'interested')"
               class="px-3 py-1.5 rounded-xl text-xs font-semibold transition-all flex items-center gap-1"
               :class="evt.my_status === 'interested' ? 'bg-amber-500 text-chocolate-950 font-bold' : 'bg-chocolate-800 text-cream-300 hover:text-white'"
             >

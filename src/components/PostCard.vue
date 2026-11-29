@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { Post } from '../types'
+import { ref, onMounted } from 'vue'
+import type { Comment, Post } from '../types'
 import { useFeedStore } from '../stores/feed'
 import { useAuthStore } from '../stores/auth'
 import { 
@@ -28,62 +28,64 @@ const auth = useAuthStore()
 const showComments = ref(false)
 const showMenu = ref(false)
 const newCommentText = ref('')
-const localComments = ref<Array<{
-  id: string
-  author: {
-    full_name: string
-    username: string
-    avatar_url?: string
-  }
-  content: string
-  created_at: string
-}>>([
-  {
-    id: 'c-1',
-    author: {
-      full_name: 'Roxy Martinez',
-      username: 'roxy',
-      avatar_url: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=100&q=80'
-    },
-    content: 'Always grateful for this private space. Loving the vibe!',
-    created_at: '1h ago'
-  }
-])
+const localComments = ref<Comment[]>([])
+const actionError = ref<string | null>(null)
 
-function handleLike() {
-  feedStore.toggleLike(props.post.id)
-  if (props.post.has_liked) {
-    confetti({
-      particleCount: 20,
-      spread: 50,
-      origin: { y: 0.7 }
-    })
-  }
-}
-
-function handleAddComment() {
-  if (!newCommentText.value.trim() || !auth.profile) return
-
-  localComments.value.push({
-    id: 'c-' + Date.now(),
-    author: {
-      full_name: auth.profile.full_name,
-      username: auth.profile.username,
-      avatar_url: auth.profile.avatar_url
-    },
-    content: newCommentText.value.trim(),
-    created_at: 'Just now'
+onMounted(() => {
+  void feedStore.fetchComments(props.post.id).then(comments => {
+    localComments.value = comments
+  }).catch(error => {
+    actionError.value = error instanceof Error ? error.message : 'Unable to load comments.'
   })
+})
 
-  feedStore.addComment(props.post.id, newCommentText.value.trim())
-  newCommentText.value = ''
+async function handleLike() {
+  try {
+    await feedStore.toggleLike(props.post.id)
+    if (props.post.has_liked) {
+      confetti({
+        particleCount: 20,
+        spread: 50,
+        origin: { y: 0.7 }
+      })
+    }
+    actionError.value = null
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : 'Unable to update the like.'
+  }
 }
 
-function handleDelete() {
+async function handleAddComment() {
+  if (!newCommentText.value.trim() || !auth.profile) return
+  try {
+    const comment = await feedStore.addComment(props.post.id, newCommentText.value.trim())
+    localComments.value.push(comment)
+    newCommentText.value = ''
+    actionError.value = null
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : 'Unable to add the comment.'
+  }
+}
+
+async function handleDelete() {
   if (confirm('Are you sure you want to delete this post?')) {
-    feedStore.deletePost(props.post.id)
+    try {
+      await feedStore.deletePost(props.post.id)
+      actionError.value = null
+    } catch (error) {
+      actionError.value = error instanceof Error ? error.message : 'Unable to delete the post.'
+    }
   }
   showMenu.value = false
+}
+
+async function handleBookmark() {
+  try {
+    await feedStore.toggleBookmark(props.post.id)
+    actionError.value = null
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : 'Unable to update the bookmark.'
+  }
 }
 
 function handleShare() {
@@ -100,6 +102,7 @@ function handleReport() {
 
 <template>
   <article class="glass-panel rounded-3xl p-5 border border-chocolate-800/80 mb-6 glass-card-hover text-cream-100">
+    <p v-if="actionError" class="mb-3 text-xs text-rose-300">{{ actionError }}</p>
     
     <!-- Pinned Tag if any -->
     <div v-if="post.is_pinned" class="flex items-center gap-1.5 text-mint-400 text-xs font-semibold mb-3 px-1">
@@ -127,7 +130,7 @@ function handleReport() {
               {{ post.author?.full_name }}
             </h4>
             <span 
-              v-if="post.author?.role === 'super_admin' || post.author?.username === 'vipul'"
+              v-if="post.author?.role === 'super_admin'"
               class="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 flex items-center gap-0.5"
             >
               <ShieldCheck class="w-3 h-3" />
@@ -230,7 +233,7 @@ function handleReport() {
 
       <!-- Save / Bookmark Button -->
       <button 
-        @click="feedStore.toggleBookmark(post.id)"
+        @click="handleBookmark"
         class="flex items-center gap-1.5 px-3 py-1.5 rounded-xl hover:bg-chocolate-800/60 transition-colors"
         :class="post.is_saved ? 'text-mint-400 font-bold' : 'text-cream-300'"
       >
@@ -256,11 +259,11 @@ function handleReport() {
       
       <!-- Existing Comments -->
       <div v-for="c in localComments" :key="c.id" class="flex items-start gap-2.5 text-xs">
-        <img :src="c.author.avatar_url" class="w-7 h-7 rounded-full object-cover shrink-0" />
+        <img :src="c.author?.avatar_url" class="w-7 h-7 rounded-full object-cover shrink-0" />
         <div class="flex-1 bg-chocolate-900/60 rounded-2xl p-2.5 border border-chocolate-800">
           <div class="flex items-center justify-between mb-1">
-            <span class="font-bold text-cream-50">{{ c.author.full_name }}</span>
-            <span class="text-[10px] text-cream-400/60">{{ c.created_at }}</span>
+            <span class="font-bold text-cream-50">{{ c.author?.full_name || 'Former member' }}</span>
+            <span class="text-[10px] text-cream-400/60">{{ new Date(c.created_at).toLocaleString() }}</span>
           </div>
           <p class="text-cream-200">{{ c.content }}</p>
         </div>
