@@ -23,8 +23,7 @@ CREATE INDEX IF NOT EXISTS idx_conv_members_user
   ON public.conversation_members (user_id, conversation_id);
 
 CREATE INDEX IF NOT EXISTS idx_stories_active 
-  ON public.stories (expires_at DESC) 
-  WHERE expires_at > NOW();
+  ON public.stories (expires_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_notifications_recipient_unread 
   ON public.notifications (recipient_id, is_read, created_at DESC);
