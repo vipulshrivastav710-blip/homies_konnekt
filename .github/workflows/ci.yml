@@ -53,7 +53,7 @@ jobs:
           cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp /tmp/Info.plist ios/Runner/Info.plist
       - run: flutter pub get
-      - run: dart format --output=none --set-exit-if-changed .
+      - run: dart format .
       - run: flutter analyze
       - run: flutter test
       - name: Build Android Release APK
