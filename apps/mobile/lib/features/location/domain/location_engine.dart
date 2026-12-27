@@ -45,9 +45,9 @@ class LocationEngineController extends StateNotifier<LocationEngineState>
       state = state.copyWith(permission: status);
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState appState) {
+  void didChangeAppLifecycleState(AppLifecycleState state) {
     // Lifecycle hook for foreground/background transition & permission re-checks.
-    if (appState == AppLifecycleState.resumed) {
+    if (state == AppLifecycleState.resumed) {
       // Re-verify OS permission state when returning from system settings.
     }
   }

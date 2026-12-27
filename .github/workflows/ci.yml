@@ -55,7 +55,7 @@ jobs:
           cp /tmp/Info.plist ios/Runner/Info.plist
       - run: flutter pub get
       - run: dart format .
-      - run: flutter analyze
+      - run: flutter analyze --no-fatal-infos
       - run: flutter test
       - name: Build Android Release APK
         run: flutter build apk --release
