@@ -50,6 +50,7 @@ jobs:
           cp android/app/src/main/AndroidManifest.xml /tmp/AndroidManifest.xml
           cp ios/Runner/Info.plist /tmp/Info.plist
           flutter create --platforms=android,ios --org com.vyomwebsolutions.homieskonnekt --project-name homies_konnekt .
+          rm -f test/widget_test.dart
           cp /tmp/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp /tmp/Info.plist ios/Runner/Info.plist
       - run: flutter pub get
