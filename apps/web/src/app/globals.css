@@ -1,0 +1,9 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply bg-cream-100 text-chocolate-950 antialiased dark:bg-chocolate-950 dark:text-cream-100;
+  }
+}

@@ -1,0 +1,108 @@
+openapi: 3.1.0
+info:
+  title: HOMIES KONNEKT Edge API
+  version: 1.0.0
+  description: >
+    Privacy-first family and trusted-circle location, geofence, SOS, and
+    account lifecycle Edge Functions for VYOM Websolutions Private Limited.
+paths:
+  /functions/v1/location-ingest:
+    post:
+      summary: Ingest validated device location sample
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LocationIngestRequest'
+      responses:
+        '200':
+          description: Sample evaluated
+        '400':
+          description: Invalid payload or stale timestamp
+        '403':
+          description: Missing consent or sharing paused
+        '429':
+          description: Rate limit exceeded
+  /functions/v1/sos-trigger:
+    post:
+      summary: Trigger idempotent trusted-circle SOS alert
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: SOS created and trusted contacts notified (does not contact 112/911)
+        '429':
+          description: False-alarm cooldown active
+  /functions/v1/sos-cancel:
+    post:
+      summary: Cancel or resolve an active SOS alert
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: SOS cancelled
+  /functions/v1/account-export:
+    post:
+      summary: Export authenticated user data bundle
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: JSON data export
+  /functions/v1/account-delete:
+    post:
+      summary: Self-service account deletion (blocked for protected root founder)
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Account deletion scheduled or completed
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    LocationIngestRequest:
+      type: object
+      required:
+        - device_id
+        - latitude
+        - longitude
+        - accuracy_meters
+        - permission_state
+        - recorded_at
+        - idempotency_key
+      properties:
+        device_id:
+          type: string
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+        accuracy_meters:
+          type: number
+          minimum: 0
+          maximum: 5000
+        battery_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+        is_mock_location:
+          type: boolean
+        permission_state:
+          type: string
+          enum: [granted, while_in_use, denied, restricted, unknown]
+        recorded_at:
+          type: string
+          format: date-time
+        idempotency_key:
+          type: string

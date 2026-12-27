@@ -11,6 +11,10 @@ node_modules
 # Build artifacts
 dist
 dist-ssr
+.next
+out
+apps/mobile/.dart_tool
+apps/mobile/build
 *.local
 *.tsbuildinfo
 vite.config.d.ts

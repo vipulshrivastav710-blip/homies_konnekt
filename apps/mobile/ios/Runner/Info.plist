@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>$(DEVELOPMENT_LANGUAGE)</string>
+  <key>CFBundleDisplayName</key>
+  <string>HOMIES KONNEKT</string>
+  <key>CFBundleExecutable</key>
+  <string>$(EXECUTABLE_NAME)</string>
+  <key>CFBundleIdentifier</key>
+  <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>homies_konnekt</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>HOMIES KONNEKT uses your location while the app is open so you can view your position, share with your chosen circle, and send SOS snapshots.</string>
+  <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+  <string>With your explicit consent, HOMIES KONNEKT updates your circle and place arrival alerts in the background. You can pause sharing anytime.</string>
+  <key>UIBackgroundModes</key>
+  <array>
+    <string>location</string>
+    <string>remote-notification</string>
+  </array>
+</dict>
+</plist>
